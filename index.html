@@ -532,13 +532,27 @@
     </div>
   </div>
 
-  <script>
-    const SUPABASE_URL = "https://ntrqlnvmilapojqmvvzx.supabase.co";
-    const SUPABASE_PUBLISHABLE_KEY = "sb_publishable_Hwtd_dXCacoz9k1vQvjbBA_UZf_lnss";
-    const SUPABASE_ROW_ID = "main_state";
+  <script type="module">
+    import { initializeApp } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js";
+    import { getDatabase, ref, set, get, onValue } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-database.js";
 
-    const STORAGE_KEY = "CCLS_SETIF_SEEDS_SYSTEM_V6";
-    const SESSION_KEY = "CCLS_SETIF_ACTIVE_SESSION_V6";
+    const firebaseConfig = {
+      apiKey: "AIzaSyAVMVhez8srEWeZC4YNkDkUVE_OBstyYFw",
+      authDomain: "ccls-setif-2027.firebaseapp.com",
+      databaseURL: "https://ccls-setif-2027-default-rtdb.firebaseio.com",
+      projectId: "ccls-setif-2027",
+      storageBucket: "ccls-setif-2027.firebasestorage.app",
+      messagingSenderId: "240604831018",
+      appId: "1:240604831018:web:09de73f12384bf82f99253",
+      measurementId: "G-RR7ZFHJTQ4"
+    };
+
+    const app = initializeApp(firebaseConfig);
+    const db = getDatabase(app);
+    const dbStateRef = ref(db, "ccls_setif_state");
+
+    const STORAGE_KEY = "CCLS_SETIF_SEEDS_SYSTEM_FB_V1";
+    const SESSION_KEY = "CCLS_SETIF_ACTIVE_SESSION_FB_V1";
     const LOW_STOCK_LIMIT = 50;
     const PALETTE = ["#C69214", "#9E1B24", "#2D6A4F", "#D97706", "#374151", "#7C2D12"];
 
@@ -579,58 +593,10 @@
           id: "init_alert",
           time: new Date().toLocaleString("ar-DZ"),
           type: "info",
-          text: "تم تشغيل المنظومة بنجاح."
+          text: "تم تشغيل المنظومة على Firebase Realtime Database."
         }
       ]
     };
-
-    function isSupabaseConfigured() {
-      return Boolean(SUPABASE_URL && SUPABASE_PUBLISHABLE_KEY);
-    }
-
-    function getSupabaseHeaders() {
-      return {
-        "Content-Type": "application/json",
-        "apikey": SUPABASE_PUBLISHABLE_KEY,
-        "Authorization": `Bearer ${SUPABASE_PUBLISHABLE_KEY}`,
-        "Prefer": "return=representation,resolution=merge-duplicates"
-      };
-    }
-
-    async function fetchRemoteState() {
-      if (!isSupabaseConfigured()) return null;
-      const endpoint = `${SUPABASE_URL}/rest/v1/app_storage?id=eq.${encodeURIComponent(SUPABASE_ROW_ID)}&select=data`;
-      const res = await fetch(endpoint, {
-        method: "GET",
-        headers: getSupabaseHeaders(),
-        cache: "no-store"
-      });
-      if (!res.ok) {
-        throw new Error(`Supabase GET failed (${res.status})`);
-      }
-      const rows = await res.json();
-      if (!Array.isArray(rows) || rows.length === 0 || !rows[0].data) {
-        return null;
-      }
-      return normalizeState(rows[0].data);
-    }
-
-    async function pushRemoteState(nextState) {
-      if (!isSupabaseConfigured()) return;
-      const endpoint = `${SUPABASE_URL}/rest/v1/app_storage?on_conflict=id`;
-      const res = await fetch(endpoint, {
-        method: "POST",
-        headers: getSupabaseHeaders(),
-        body: JSON.stringify([{
-          id: SUPABASE_ROW_ID,
-          data: nextState,
-          updated_at: new Date().toISOString()
-        }])
-      });
-      if (!res.ok) {
-        throw new Error(`Supabase POST failed (${res.status})`);
-      }
-    }
 
     function cloneInitial() {
       return JSON.parse(JSON.stringify(INITIAL_STATE));
@@ -692,42 +658,33 @@
     }
 
     let state = loadLocalCache();
-    let session = loadSession(); // null | { role: 'agent', warehouseId: string } | { role: 'admin' }
-    let entryMode = "quick"; // 'quick' | 'devis'
+    let session = loadSession();
+    let entryMode = "quick";
     let adminBarChart = null;
     let adminDoughnutChart = null;
     let editingLogId = null;
 
-    function saveState() {
+    async function saveState() {
       writeLocalCache(state);
-      pushRemoteState(state).catch(err => {
-        console.error("خطأ في مزامنة البيانات مع Supabase:", err);
-      });
+      try {
+        await set(dbStateRef, state);
+      } catch (err) {
+        console.error("خطأ في الحفظ على Firebase:", err);
+      }
     }
 
-    async function syncFromCloud(isSilent = true) {
-      if (!isSupabaseConfigured()) return;
-      try {
-        const remote = await fetchRemoteState();
-        if (remote) {
-          const remoteStr = JSON.stringify(remote);
-          if (remoteStr !== JSON.stringify(state)) {
-            state = remote;
-            writeLocalCache(state);
-            if (!session) {
-              switchView();
-            } else if (session.role === "agent" && !isUserTypingInForms()) {
-              renderAgentWorkspace(true);
-            } else if (session.role === "admin" && !isUserTypingInForms()) {
-              renderAdminWorkspace(isSilent);
-            }
-          }
-        } else {
-          await pushRemoteState(state);
-        }
-      } catch (err) {
-        if (!isSilent) {
-          console.error("تعذر جلب البيانات من Supabase:", err);
+    function applyCloudState(rawVal, isSilent = true) {
+      if (!rawVal) return;
+      const remote = normalizeState(rawVal);
+      if (JSON.stringify(remote) !== JSON.stringify(state)) {
+        state = remote;
+        writeLocalCache(state);
+        if (!session) {
+          switchView();
+        } else if (session.role === "agent" && !isUserTypingInForms()) {
+          renderAgentWorkspace(true);
+        } else if (session.role === "admin" && !isUserTypingInForms()) {
+          renderAdminWorkspace(isSilent);
         }
       }
     }
@@ -797,7 +754,14 @@
     // ==================== 1. الدخول الموحد ====================
     document.getElementById("unifiedLoginForm").addEventListener("submit", async (e) => {
       e.preventDefault();
-      await syncFromCloud(true);
+      try {
+        const snap = await get(dbStateRef);
+        if (snap.exists()) {
+          applyCloudState(snap.val(), true);
+        } else {
+          await set(dbStateRef, state);
+        }
+      } catch (_) {}
 
       const u = document.getElementById("loginUsername").value.trim();
       const p = document.getElementById("loginPassword").value;
@@ -974,7 +938,7 @@
       switchView();
     });
 
-    document.getElementById("agentDeductForm").addEventListener("submit", (e) => {
+    document.getElementById("agentDeductForm").addEventListener("submit", async (e) => {
       e.preventDefault();
       const wh = getWarehouse(session.warehouseId);
       const msgEl = document.getElementById("agentDeductMsg");
@@ -1056,7 +1020,7 @@
       };
 
       state.logs.unshift(entry);
-      saveState();
+      await saveState();
 
       document.getElementById("agentDeductForm").reset();
       msgEl.textContent = "تم تنفيذ الخصم وتحديث الرصيد بنجاح.";
@@ -1066,7 +1030,7 @@
       if (entryMode === "devis") openDevisModal(entry);
     });
 
-    document.getElementById("increaseRequestForm").addEventListener("submit", (e) => {
+    document.getElementById("increaseRequestForm").addEventListener("submit", async (e) => {
       e.preventDefault();
       const wh = getWarehouse(session.warehouseId);
       const seedId = document.getElementById("reqSeedSelect").value;
@@ -1095,7 +1059,7 @@
 
       state.requests.unshift(reqObj);
       addAlert("info", `طلب زيادة (${qty} ق من ${seed.name}) وارد من ${wh.name}.`);
-      saveState();
+      await saveState();
 
       document.getElementById("reqQtyInput").value = "";
       document.getElementById("reqNoteInput").value = "";
@@ -1145,17 +1109,17 @@
       switchView();
     });
 
-    document.getElementById("adminResetBtn").addEventListener("click", () => {
+    document.getElementById("adminResetBtn").addEventListener("click", async () => {
       if (!confirm("استعادة البيانات الأولية وإلغاء كل التعديلات؟")) return;
       state = cloneInitial();
-      saveState();
+      await saveState();
       renderAdminWorkspace(false);
     });
 
-    document.getElementById("clearAlertsBtn").addEventListener("click", () => {
+    document.getElementById("clearAlertsBtn").addEventListener("click", async () => {
       if (!confirm("حذف جميع التنبيهات المسجلة؟")) return;
       state.alerts = [];
-      saveState();
+      await saveState();
       renderAdminWorkspace(false);
     });
 
@@ -1273,9 +1237,9 @@
       }
     }
 
-    window.deleteAlert = function(alertId) {
+    window.deleteAlert = async function(alertId) {
       state.alerts = state.alerts.filter(a => a.id !== alertId);
-      saveState();
+      await saveState();
       renderAdminWorkspace(false);
     };
 
@@ -1330,7 +1294,7 @@
       }).join("");
     }
 
-    window.editRequestQty = function(reqId, rawVal) {
+    window.editRequestQty = async function(reqId, rawVal) {
       const reqItem = state.requests.find(r => r.id === reqId);
       if (!reqItem) return;
       const nextQty = Math.max(0.1, parseFloat(rawVal) || reqItem.qty);
@@ -1343,18 +1307,18 @@
         }
       }
       reqItem.qty = nextQty;
-      saveState();
+      await saveState();
       renderAdminWorkspace(false);
     };
 
-    window.deleteRequest = function(reqId) {
+    window.deleteRequest = async function(reqId) {
       if (!confirm("حذف هذا الطلب من السجل؟")) return;
       state.requests = state.requests.filter(r => r.id !== reqId);
-      saveState();
+      await saveState();
       renderAdminWorkspace(false);
     };
 
-    window.decideRequest = function(reqId, decision) {
+    window.decideRequest = async function(reqId, decision) {
       const reqItem = state.requests.find(r => r.id === reqId);
       if (!reqItem || reqItem.status !== "pending") return;
 
@@ -1369,7 +1333,7 @@
         addAlert("info", `رفض المسؤول طلب زيادة (${reqItem.qty} ق من ${reqItem.seedName}) لـ ${reqItem.warehouseName}.`);
       }
 
-      saveState();
+      await saveState();
       renderAdminWorkspace(false);
     };
 
@@ -1451,7 +1415,7 @@
       }
     }
 
-    document.getElementById("addWarehouseForm").addEventListener("submit", (e) => {
+    document.getElementById("addWarehouseForm").addEventListener("submit", async (e) => {
       e.preventDefault();
       const name = document.getElementById("whNameInput").value.trim();
       const commune = document.getElementById("whCommuneInput").value.trim();
@@ -1482,7 +1446,7 @@
       });
 
       addAlert("info", `تم إنشاء حساب للمخزن: ${name} (${username})`);
-      saveState();
+      await saveState();
       e.target.reset();
       renderAdminWorkspace(false);
     });
@@ -1533,7 +1497,7 @@
       }).join("");
     }
 
-    window.stepQuota = function(whId, seedId, delta) {
+    window.stepQuota = async function(whId, seedId, delta) {
       const wh = getWarehouse(whId);
       if (!wh) return;
       const nextVal = Math.max(0, Number((Number(wh.quotas[seedId] || 0) + delta).toFixed(2)));
@@ -1542,19 +1506,19 @@
       if (diff > 0) {
         wh.allocated[seedId] = Number((Number(wh.allocated[seedId] ?? nextVal) + diff).toFixed(2));
       }
-      saveState();
+      await saveState();
       renderAdminWorkspace(false);
     };
 
-    window.zeroQuota = function(whId, seedId) {
+    window.zeroQuota = async function(whId, seedId) {
       const wh = getWarehouse(whId);
       if (!wh || !confirm("تصفير رصيد هذا الصنف في المخزن؟")) return;
       wh.quotas[seedId] = 0;
-      saveState();
+      await saveState();
       renderAdminWorkspace(false);
     };
 
-    window.setQuotaValue = function(whId, seedId, raw) {
+    window.setQuotaValue = async function(whId, seedId, raw) {
       const wh = getWarehouse(whId);
       if (!wh) return;
       const nextVal = Math.max(0, parseFloat(raw) || 0);
@@ -1563,11 +1527,11 @@
       if (diff > 0) {
         wh.allocated[seedId] = Number((Number(wh.allocated[seedId] ?? nextVal) + diff).toFixed(2));
       }
-      saveState();
+      await saveState();
       renderAdminWorkspace(false);
     };
 
-    window.editWarehouse = function(whId, field, raw) {
+    window.editWarehouse = async function(whId, field, raw) {
       const wh = getWarehouse(whId);
       if (!wh) return;
       const val = raw.trim();
@@ -1578,25 +1542,25 @@
         return;
       }
       wh[field] = val;
-      saveState();
+      await saveState();
     };
 
-    window.toggleWarehouse = function(whId) {
+    window.toggleWarehouse = async function(whId) {
       const wh = getWarehouse(whId);
       if (!wh) return;
       wh.active = !wh.active;
-      saveState();
+      await saveState();
       renderAdminWorkspace(false);
     };
 
-    window.deleteWarehouse = function(whId) {
+    window.deleteWarehouse = async function(whId) {
       if (!confirm("هل تريد حذف هذا المخزن؟")) return;
       state.warehouses = state.warehouses.filter(w => w.id !== whId);
-      saveState();
+      await saveState();
       renderAdminWorkspace(false);
     };
 
-    document.getElementById("addSeedForm").addEventListener("submit", (e) => {
+    document.getElementById("addSeedForm").addEventListener("submit", async (e) => {
       e.preventDefault();
       const code = document.getElementById("seedCodeInput").value.trim();
       const name = document.getElementById("seedNameInput").value.trim();
@@ -1608,7 +1572,7 @@
         w.quotas[id] = 0;
         w.allocated[id] = 0;
       });
-      saveState();
+      await saveState();
       e.target.reset();
       renderAdminWorkspace(false);
     });
@@ -1624,15 +1588,15 @@
       `).join("");
     }
 
-    window.editSeed = function(seedId, field, raw) {
+    window.editSeed = async function(seedId, field, raw) {
       const s = getSeed(seedId);
       if (!s) return;
       if (field === "price") s.price = Math.max(0, parseFloat(raw) || 0);
       else if (raw.trim()) s[field] = raw.trim();
-      saveState();
+      await saveState();
     };
 
-    window.deleteSeed = function(seedId) {
+    window.deleteSeed = async function(seedId) {
       if (state.seeds.length <= 1) {
         alert("يجب الإبقاء على صنف بذور واحد على الأقل.");
         return;
@@ -1643,7 +1607,7 @@
         delete w.quotas[seedId];
         delete w.allocated[seedId];
       });
-      saveState();
+      await saveState();
       renderAdminWorkspace(false);
     };
 
@@ -1689,7 +1653,7 @@
       }).join("");
     }
 
-    window.revertLog = function(logId) {
+    window.revertLog = async function(logId) {
       const idx = state.logs.findIndex(l => l.id === logId);
       if (idx === -1 || !confirm("إلغاء هذه العملية وإرجاع الكميات إلى رصيد المخزن؟")) return;
       const log = state.logs[idx];
@@ -1700,14 +1664,14 @@
         });
       }
       state.logs.splice(idx, 1);
-      saveState();
+      await saveState();
       renderAdminWorkspace(false);
     };
 
-    window.deleteLogOnly = function(logId) {
+    window.deleteLogOnly = async function(logId) {
       if (!confirm("حذف سجل هذه العملية نهائياً دون تعديل الرصيد الحالي؟")) return;
       state.logs = state.logs.filter(l => l.id !== logId);
-      saveState();
+      await saveState();
       renderAdminWorkspace(false);
     };
 
@@ -1729,7 +1693,7 @@
       document.getElementById("editLogModal").classList.add("hidden");
     });
 
-    document.getElementById("editLogForm").addEventListener("submit", (e) => {
+    document.getElementById("editLogForm").addEventListener("submit", async (e) => {
       e.preventDefault();
       const log = state.logs.find(l => l.id === editingLogId);
       if (!log) return;
@@ -1752,29 +1716,40 @@
         state.logs = state.logs.filter(l => l.id !== editingLogId);
       }
 
-      saveState();
+      await saveState();
       document.getElementById("editLogModal").classList.add("hidden");
       editingLogId = null;
       renderAdminWorkspace(false);
     });
 
-    document.getElementById("adminAccountForm").addEventListener("submit", (e) => {
+    document.getElementById("adminAccountForm").addEventListener("submit", async (e) => {
       e.preventDefault();
       state.admin.username = document.getElementById("adminUserField").value.trim();
       state.admin.password = document.getElementById("adminPassField").value.trim();
-      saveState();
+      await saveState();
       const msg = document.getElementById("adminAccountMsg");
       msg.textContent = "تم حفظ بيانات المسؤول بنجاح.";
       msg.classList.remove("hidden");
     });
 
-    // مزامنة سحابية كل 5 ثوانٍ دون وميض أو مقاطعة للكتابة
-    setInterval(() => {
-      syncFromCloud(true);
-    }, 5000);
-
     switchView();
-    syncFromCloud(false);
+
+    // تهيئة أولية في Firebase إذا كانت قاعدة البيانات فارغة + اشتراك فوري على التغييرات
+    get(dbStateRef).then((snap) => {
+      if (snap.exists()) {
+        applyCloudState(snap.val(), false);
+      } else {
+        set(dbStateRef, state);
+      }
+    }).catch((err) => {
+      console.error("تعذر الاتصال بـ Firebase Realtime Database:", err);
+    });
+
+    onValue(dbStateRef, (snap) => {
+      if (snap.exists()) {
+        applyCloudState(snap.val(), true);
+      }
+    });
   </script>
 </body>
 </html>
